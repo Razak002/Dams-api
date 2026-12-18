@@ -12,7 +12,7 @@ export const listPatronOrders = async (userId: string, { page, limit }: ListPatr
       .skip((page - 1) * limit)
       .limit(limit)
       .select(
-        'orderId paymentReference items subtotal shippingFee totalAmount status timeline trackingNote createdAt'
+        'orderId paymentReference fulfilmentMethod deliveryNotes items subtotal shippingFee totalAmount status timeline trackingNote createdAt'
       ),
   ])
 
@@ -30,13 +30,15 @@ export const trackOrder = async ({ reference, contact }: TrackOrderQuery) => {
   const order = await Order.findOne({
     $or: [{ orderId: ref.toUpperCase() }, { paymentReference: ref }],
     ...contactFilter,
-  }).select('orderId status timeline trackingNote')
+  }).select('orderId status fulfilmentMethod deliveryNotes timeline trackingNote')
 
   if (!order) return null
 
   return {
     orderId: order.orderId,
     status: order.status,
+    fulfilmentMethod: order.fulfilmentMethod,
+    deliveryNotes: order.deliveryNotes,
     timeline: order.timeline,
     trackingNote: order.trackingNote,
   }

@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import type { QueryFilter } from 'mongoose'
 import { Collection } from '../../models/collection.model.js'
-import { Order } from '../../models/order.model.js'
+import { Order, PAID_ORDER_STATUSES } from '../../models/order.model.js'
 import { Product, type IProduct } from '../../models/product.model.js'
 import type {
   AdminAdjustStockInput,
@@ -95,7 +95,7 @@ export const getAdminProductById = async (id: string) => {
   const salesRows = await Order.aggregate<{ totalSold: number }>([
     {
       $match: {
-        status: { $in: ['PAID', 'IN_WORKSHOP', 'DISPATCHED', 'DELIVERED'] },
+        status: { $in: [...PAID_ORDER_STATUSES] },
         'items.productId': product.publicId,
       },
     },

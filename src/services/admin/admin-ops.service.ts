@@ -2,7 +2,7 @@ import type { QueryFilter } from 'mongoose'
 import { CustomOrder } from '../../models/custom-order.model.js'
 import { Enquiry, type IEnquiry } from '../../models/enquiry.model.js'
 import { NewsletterSubscriber } from '../../models/newsletter.model.js'
-import { Order } from '../../models/order.model.js'
+import { Order, PAID_ORDER_STATUSES } from '../../models/order.model.js'
 import { Product } from '../../models/product.model.js'
 import type {
   AdminListEnquiriesQuery,
@@ -12,7 +12,6 @@ import type {
 
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-const PAID_ORDER_STATUSES = ['PAID', 'IN_WORKSHOP', 'DISPATCHED', 'DELIVERED'] as const
 const LOW_STOCK_THRESHOLD = 3
 
 export const listAdminEnquiries = async (query: AdminListEnquiriesQuery) => {
@@ -138,7 +137,14 @@ export const getAnalyticsOverview = async () => {
       { $match: { status: { $in: [...PAID_ORDER_STATUSES] } } },
       {
         $group: {
-          _id: '$shippingAddress.state',
+          // Pickup orders have no address; group them as their own "state".
+          _id: {
+            $cond: [
+              { $eq: ['$fulfilmentMethod', 'pickup'] },
+              'Pickup (Abuja atelier)',
+              '$shippingAddress.state',
+            ],
+          },
           ordersCount: { $sum: 1 },
           revenue: { $sum: '$totalAmount' },
         },

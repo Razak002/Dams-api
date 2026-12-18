@@ -45,7 +45,10 @@ export const updateOrderStatus = factory.createHandlers(
     }
     if (result.state === 'invalid_transition') {
       return c.json(
-        { status: 'error', message: `Cannot transition order from ${result.from}` },
+        {
+          status: 'error',
+          message: `Cannot move a ${result.fulfilmentMethod} order from ${result.from} to ${c.req.valid('json').status}`,
+        },
         409
       )
     }

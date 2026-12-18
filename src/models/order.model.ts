@@ -5,12 +5,17 @@ export const ORDER_STATUSES = [
   'PAID',
   'IN_WORKSHOP',
   'DISPATCHED',
+  'READY_FOR_PICKUP',
   'DELIVERED',
   'FAILED',
   'CANCELLED',
 ] as const
 
 export type OrderStatus = (typeof ORDER_STATUSES)[number]
+
+/** pickup: collected at the Abuja atelier (no shipping fee). delivery: shipped to shippingAddress. */
+export const FULFILMENT_METHODS = ['pickup', 'delivery'] as const
+export type FulfilmentMethod = (typeof FULFILMENT_METHODS)[number]
 
 // 'paystack' is kept only so historical orders still validate; new online orders use 'flutterwave'.
 export const PAYMENT_METHODS = ['flutterwave', 'paystack', 'whatsapp', 'walk-in'] as const
@@ -20,6 +25,7 @@ export const PAID_ORDER_STATUSES: readonly OrderStatus[] = [
   'PAID',
   'IN_WORKSHOP',
   'DISPATCHED',
+  'READY_FOR_PICKUP',
   'DELIVERED',
 ]
 
@@ -72,11 +78,15 @@ const orderSchema = new Schema(
     customerName: { type: String, trim: true, default: '' },
     customerEmail: { type: String, required: true, trim: true, lowercase: true, index: true },
     customerPhone: { type: String, trim: true, default: '', index: true },
+    // Existing orders predate this field; `npm run db:migrate` backfills them as 'delivery'.
+    fulfilmentMethod: { type: String, enum: FULFILMENT_METHODS, default: 'delivery', index: true },
+    // Empty for pickup orders.
     shippingAddress: {
       street: { type: String, trim: true, default: '' },
       city: { type: String, trim: true, default: '' },
-      state: { type: String, required: true, trim: true },
+      state: { type: String, trim: true, default: '' },
     },
+    deliveryNotes: { type: String, trim: true, default: '' },
     items: { type: [orderItemSchema], required: true },
     subtotal: { type: Number, required: true, min: 0 },
     shippingFee: { type: Number, required: true, min: 0 },

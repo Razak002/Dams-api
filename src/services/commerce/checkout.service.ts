@@ -11,7 +11,7 @@ import type { InitializeCheckoutInput } from '../../validators/checkout.validato
 import { verifyBespokeDeposit } from '../admin/admin-custom-order.service.js'
 import { notifyOrderPaid } from '../notification.service.js'
 import { buildOrderLines } from './order-lines.service.js'
-import { calculateShippingRate } from './shipping.service.js'
+import { resolveFulfilment } from './shipping.service.js'
 import { deductStock, StockConflictError } from './stock.service.js'
 
 const PENDING_ORDER_TTL_MS = 2 * 60 * 60 * 1000
@@ -23,6 +23,8 @@ const toReceipt = (order: OrderDoc) => ({
   reference: order.paymentReference,
   status: order.status,
   fulfilmentIssue: order.fulfilmentIssue ?? null,
+  fulfilmentMethod: order.fulfilmentMethod,
+  deliveryNotes: order.deliveryNotes,
   items: order.items,
   subtotal: order.subtotal,
   shippingFee: order.shippingFee,
@@ -34,6 +36,7 @@ const toCheckoutSummary = (order: OrderDoc) => ({
   orderId: order.orderId,
   reference: order.paymentReference,
   authorizationUrl: order.status === 'PENDING' ? order.authorizationUrl : null,
+  fulfilmentMethod: order.fulfilmentMethod,
   subtotal: order.subtotal,
   shippingFee: order.shippingFee,
   totalAmount: order.totalAmount,
@@ -56,7 +59,7 @@ export const initializeCheckout = async (
   const built = await buildOrderLines(input.items, { activeOnly: true })
   if (!built.ok) return built
 
-  const shipping = await calculateShippingRate(input.shippingAddress.state, built.subtotal)
+  const fulfilment = await resolveFulfilment(input.fulfilmentMethod, input.shippingAddress, built.subtotal)
 
   let order: OrderDoc
   try {
@@ -68,15 +71,13 @@ export const initializeCheckout = async (
       customerName: input.customerName ?? '',
       customerEmail: input.customerEmail,
       customerPhone: input.customerPhone ? normalizePhone(input.customerPhone) : '',
-      shippingAddress: {
-        street: input.shippingAddress.street ?? '',
-        city: input.shippingAddress.city ?? '',
-        state: input.shippingAddress.state,
-      },
+      fulfilmentMethod: input.fulfilmentMethod,
+      shippingAddress: fulfilment.shippingAddress,
+      deliveryNotes: input.deliveryNotes ?? '',
       items: built.lines,
       subtotal: built.subtotal,
-      shippingFee: shipping.shippingFee,
-      totalAmount: built.subtotal + shipping.shippingFee,
+      shippingFee: fulfilment.shippingFee,
+      totalAmount: built.subtotal + fulfilment.shippingFee,
       status: 'PENDING',
       timeline: [{ stage: 'PENDING', label: 'Order Created', completedAt: new Date() }],
     })

@@ -1,3 +1,4 @@
+import type { FulfilmentMethod } from '../../models/order.model.js'
 import { ShippingSettings } from '../../models/shipping-settings.model.js'
 
 export const FREE_SHIPPING_THRESHOLD = 150_000
@@ -62,5 +63,26 @@ export const calculateShippingRate = async (state: string, subtotal: number) => 
     freeShippingThreshold: settings.freeShippingThreshold,
     isComplimentary,
     estimatedDelivery,
+  }
+}
+
+/**
+ * Server-side shipping fee and stored address for an order. Pickup is always free and stores no
+ * address; delivery uses the admin shipping settings. Never trust a fee sent by the browser.
+ */
+export const resolveFulfilment = async (
+  method: FulfilmentMethod,
+  address: { street?: string; city?: string; state?: string } | undefined,
+  subtotal: number
+) => {
+  if (method === 'pickup') {
+    return { shippingFee: 0, shippingAddress: { street: '', city: '', state: '' } }
+  }
+
+  const state = address?.state ?? ''
+  const { shippingFee } = await calculateShippingRate(state, subtotal)
+  return {
+    shippingFee,
+    shippingAddress: { street: address?.street ?? '', city: address?.city ?? '', state },
   }
 }

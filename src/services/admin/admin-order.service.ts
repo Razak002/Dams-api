@@ -2,6 +2,7 @@ import mongoose, { type QueryFilter } from 'mongoose'
 import {
   Order,
   PAID_ORDER_STATUSES,
+  type FulfilmentMethod,
   type IOrder,
   type OrderStatus,
 } from '../../models/order.model.js'
@@ -13,7 +14,7 @@ import type {
   AdminUpdateOrderStatusInput,
 } from '../../validators/admin-order.validators.js'
 import { buildOrderLines } from '../commerce/order-lines.service.js'
-import { calculateShippingRate } from '../commerce/shipping.service.js'
+import { resolveFulfilment } from '../commerce/shipping.service.js'
 import { deductStock, restoreStock, StockConflictError } from '../commerce/stock.service.js'
 import { notifyOrderStatusChanged } from '../notification.service.js'
 
@@ -24,19 +25,38 @@ const STATUS_LABELS: Record<OrderStatus, string> = {
   PAID: 'Payment Confirmed',
   IN_WORKSHOP: 'Inspecting & Preparing in Abuja',
   DISPATCHED: 'Dispatched for Delivery',
+  READY_FOR_PICKUP: 'Ready for Pickup at Abuja Atelier',
   DELIVERED: 'Delivered to Patron',
   FAILED: 'Payment Failed',
   CANCELLED: 'Order Cancelled',
 }
 
-const ALLOWED_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
-  PENDING: ['CANCELLED'],
-  PAID: ['IN_WORKSHOP', 'CANCELLED'],
-  IN_WORKSHOP: ['DISPATCHED', 'CANCELLED'],
-  DISPATCHED: ['DELIVERED'],
-  DELIVERED: [],
-  FAILED: [],
-  CANCELLED: [],
+const statusLabel = (status: OrderStatus, method: FulfilmentMethod) =>
+  status === 'DELIVERED' && method === 'pickup' ? 'Collected by Patron' : STATUS_LABELS[status]
+
+// Delivery: IN_WORKSHOP → DISPATCHED → DELIVERED. Pickup: IN_WORKSHOP → READY_FOR_PICKUP → DELIVERED (collected).
+const ALLOWED_TRANSITIONS: Record<FulfilmentMethod, Record<OrderStatus, readonly OrderStatus[]>> = {
+  delivery: {
+    PENDING: ['CANCELLED'],
+    PAID: ['IN_WORKSHOP', 'CANCELLED'],
+    IN_WORKSHOP: ['DISPATCHED', 'CANCELLED'],
+    DISPATCHED: ['DELIVERED'],
+    READY_FOR_PICKUP: [],
+    DELIVERED: [],
+    FAILED: [],
+    CANCELLED: [],
+  },
+  pickup: {
+    PENDING: ['CANCELLED'],
+    PAID: ['IN_WORKSHOP', 'CANCELLED'],
+    IN_WORKSHOP: ['READY_FOR_PICKUP', 'CANCELLED'],
+    DISPATCHED: [],
+    // Cancellable in case the patron never collects; a paid cancel is flagged REFUND_REQUIRED.
+    READY_FOR_PICKUP: ['DELIVERED', 'CANCELLED'],
+    DELIVERED: [],
+    FAILED: [],
+    CANCELLED: [],
+  },
 }
 
 const orderLookup = (id: string) => ({
@@ -44,11 +64,15 @@ const orderLookup = (id: string) => ({
 })
 
 export const listAdminOrders = async (query: AdminListOrdersQuery) => {
-  const { status, paymentMethod, fulfilmentIssue, state, from, to, search, page, limit } = query
+  const { status, paymentMethod, fulfilmentMethod, fulfilmentIssue, state, from, to, search, page, limit } =
+    query
   const filter: QueryFilter<IOrder> = {}
 
   if (status) filter.status = status
   if (paymentMethod) filter.paymentMethod = paymentMethod
+  // $ne keeps pre-migration orders (no field yet) under 'delivery'.
+  if (fulfilmentMethod === 'pickup') filter.fulfilmentMethod = 'pickup'
+  if (fulfilmentMethod === 'delivery') filter.fulfilmentMethod = { $ne: 'pickup' }
   if (fulfilmentIssue) filter.fulfilmentIssue = fulfilmentIssue
   if (state) filter['shippingAddress.state'] = new RegExp(`^${escapeRegex(state)}$`, 'i')
   if (from || to) {
@@ -85,7 +109,7 @@ export const getAdminOrderById = async (id: string) => Order.findOne(orderLookup
 
 type StatusUpdateResult =
   | { state: 'not_found' }
-  | { state: 'invalid_transition'; from: OrderStatus }
+  | { state: 'invalid_transition'; from: OrderStatus; fulfilmentMethod: FulfilmentMethod }
   | { state: 'updated'; order: NonNullable<Awaited<ReturnType<typeof Order.findOne>>> }
 
 export const updateOrderStatus = async (
@@ -99,8 +123,9 @@ export const updateOrderStatus = async (
     }
 
     const from = order.status
-    if (!ALLOWED_TRANSITIONS[from].includes(input.status)) {
-      return { state: 'invalid_transition', from }
+    const method: FulfilmentMethod = order.fulfilmentMethod ?? 'delivery'
+    if (!ALLOWED_TRANSITIONS[method][from].includes(input.status)) {
+      return { state: 'invalid_transition', from, fulfilmentMethod: method }
     }
 
     if (input.status === 'CANCELLED') {
@@ -120,7 +145,7 @@ export const updateOrderStatus = async (
       if (input.riderPhone !== undefined) order.dispatch.riderPhone = normalizePhone(input.riderPhone)
       if (input.waybillNumber !== undefined) order.dispatch.waybillNumber = input.waybillNumber
     }
-    order.timeline.push({ stage: input.status, label: STATUS_LABELS[input.status], completedAt: new Date() })
+    order.timeline.push({ stage: input.status, label: statusLabel(input.status, method), completedAt: new Date() })
 
     await order.save({ session })
     return { state: 'updated', order }
@@ -135,10 +160,11 @@ export const createManualOrder = async (input: AdminCreateManualOrderInput, reco
   const built = await buildOrderLines(input.items, { activeOnly: false })
   if (!built.ok) return built
 
-  const shippingFee =
-    input.paymentMethod === 'walk-in'
-      ? 0
-      : (await calculateShippingRate(input.shippingAddress.state, built.subtotal)).shippingFee
+  const { shippingFee, shippingAddress } = await resolveFulfilment(
+    input.fulfilmentMethod,
+    input.shippingAddress,
+    built.subtotal
+  )
   const totalAmount = built.subtotal + shippingFee
   const paymentReference = generatePaymentReference('MANUAL')
 
@@ -154,11 +180,9 @@ export const createManualOrder = async (input: AdminCreateManualOrderInput, reco
             customerName: input.customerName ?? '',
             customerEmail: input.customerEmail,
             customerPhone: input.customerPhone ? normalizePhone(input.customerPhone) : '',
-            shippingAddress: {
-              street: input.shippingAddress.street ?? '',
-              city: input.shippingAddress.city ?? '',
-              state: input.shippingAddress.state,
-            },
+            fulfilmentMethod: input.fulfilmentMethod,
+            shippingAddress,
+            deliveryNotes: input.deliveryNotes ?? '',
             items: built.lines,
             subtotal: built.subtotal,
             shippingFee,
@@ -167,7 +191,13 @@ export const createManualOrder = async (input: AdminCreateManualOrderInput, reco
             status: input.status,
             stockDeducted: true,
             trackingNote: input.trackingNote ?? '',
-            timeline: [{ stage: input.status, label: STATUS_LABELS[input.status], completedAt: new Date() }],
+            timeline: [
+              {
+                stage: input.status,
+                label: statusLabel(input.status, input.fulfilmentMethod),
+                completedAt: new Date(),
+              },
+            ],
             paymentLog: [
               {
                 event: `MANUAL_${input.paymentMethod.toUpperCase()} (${recordedBy})`,
