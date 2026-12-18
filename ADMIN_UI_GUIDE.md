@@ -60,10 +60,10 @@ Use `user.role` (or `user.permissions`) to hide/disable routes the staff member 
 **Endpoints:** `GET /admin/orders`, `GET /admin/orders/:id`, `PATCH /admin/orders/:id/status`, `POST /admin/orders/manual`
 
 - **List View (`/admin/orders`):**
-  - **Filters:** `status`, `paymentMethod` (`paystack` | `whatsapp` | `walk-in`), `fulfilmentIssue`, `state`, date range (`from` / `to`), and `search` (`ORD-...`, reference, email, name).
+  - **Filters:** `status`, `paymentMethod` (`flutterwave` | `paystack` (legacy) | `whatsapp` | `walk-in`), `fulfilmentIssue`, `state`, date range (`from` / `to`), and `search` (`ORD-...`, reference, email, name).
   - **Priority Alert Filter / Badges:** Highlight rows where `fulfilmentIssue` is non-null:
     - `STOCK_CONFLICT` (Red) — Paid order could not deduct stock; needs restock or refund.
-    - `REFUND_REQUIRED` (Amber) — Paid order was cancelled; needs Paystack refund.
+    - `REFUND_REQUIRED` (Amber) — Paid order was cancelled; needs refund (Flutterwave, or Paystack for legacy orders).
     - `AMOUNT_MISMATCH` / `PAID_AFTER_CANCEL` (Red) — Payment anomaly recorded in `paymentLog`.
 - **Order Detail Drawer / Page (`/admin/orders/[id]`):**
   - **Header:** `orderId`, `paymentMethod` badge, `status` badge, `fulfilmentIssue` banner (if present).

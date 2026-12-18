@@ -17,4 +17,9 @@ export const verifyReferenceParamSchema = z.object({
   reference: z.string().trim().min(1, 'reference is required').max(120),
 })
 
+export const verifyPaymentQuerySchema = z.object({
+  // Flutterwave appends `transaction_id` to the redirect URL; forwarding it pins the exact attempt.
+  transaction_id: z.string().trim().regex(/^\d{1,20}$/, 'transaction_id must be numeric').optional(),
+})
+
 export type InitializeCheckoutInput = z.infer<typeof initializeCheckoutSchema>

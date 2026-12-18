@@ -13,14 +13,21 @@ const envSchema = z
       .regex(/^mongodb(\+srv)?:\/\//, 'MONGODB_URI must be a valid MongoDB connection URI'),
     JWT_SECRET: z.string().min(16).default(DEV_JWT_FALLBACK),
     CORS_ORIGIN: z.string().default('http://localhost:3000,http://localhost:3001'),
-    PAYSTACK_SECRET_KEY: z.string().min(1).optional(),
-    PAYSTACK_CALLBACK_URL: z.string().url().optional(),
+    FLUTTERWAVE_SECRET_KEY: z.string().min(1).optional(),
+    FLUTTERWAVE_WEBHOOK_HASH: z
+      .string()
+      .min(24, 'FLUTTERWAVE_WEBHOOK_HASH must be a random string of at least 24 characters')
+      .optional(),
+    FLUTTERWAVE_REDIRECT_URL: z.string().url().optional(),
     GOOGLE_CLIENT_ID: z.string().min(1).optional(),
     R2_ACCOUNT_ID: z.string().min(1).optional(),
     R2_ACCESS_KEY_ID: z.string().min(1).optional(),
     R2_SECRET_ACCESS_KEY: z.string().min(1).optional(),
     R2_BUCKET_NAME: z.string().min(1).optional(),
     R2_PUBLIC_URL: z.string().url().optional(),
+    RESEND_API_KEY: z.string().min(1).optional(),
+    EMAIL_FROM: z.string().min(1).optional(),
+    PASSWORD_RESET_URL: z.string().url().optional(),
     TRUST_PROXY: z
       .enum(['true', 'false'])
       .default('false')

@@ -4,6 +4,7 @@ import type { AuthContext } from '../../middleware/auth.middleware.js'
 import * as checkoutService from '../../services/commerce/checkout.service.js'
 import {
   initializeCheckoutSchema,
+  verifyPaymentQuerySchema,
   verifyReferenceParamSchema,
 } from '../../validators/checkout.validators.js'
 import { validationHook } from '../../validators/common.validators.js'
@@ -34,9 +35,11 @@ export const initializeCheckout = factory.createHandlers(
 
 export const verifyOrder = factory.createHandlers(
   zValidator('param', verifyReferenceParamSchema, validationHook),
+  zValidator('query', verifyPaymentQuerySchema, validationHook),
   async (c) => {
     const { reference } = c.req.valid('param')
-    const result = await checkoutService.verifyOrderPayment(reference)
+    const { transaction_id } = c.req.valid('query')
+    const result = await checkoutService.verifyOrderPayment(reference, transaction_id)
 
     switch (result.state) {
       case 'not_found':

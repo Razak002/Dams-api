@@ -150,7 +150,7 @@ Query: `?state=Abuja%20(FCT)&subtotal=96000` (`state` required, `subtotal` defau
   ```
 
 ### `POST /api/v1/checkout/initialize`
-Validates stock, computes prices & shipping server-side, creates a `PENDING` order, and initializes Paystack.
+Validates stock, computes prices & shipping server-side, creates a `PENDING` order, and initializes a Flutterwave payment.
 - **Auth:** Optional (`Cookie` or `Bearer` links `userId` to the order for Patron order history).
 - **Optional Header:** `Idempotency-Key: <8-100 chars [A-Za-z0-9_-]>` (prevents duplicate orders on double-clicks).
 - **Body:**
@@ -176,7 +176,7 @@ Validates stock, computes prices & shipping server-side, creates a `PENDING` ord
     "data": {
       "orderId": "ORD-A1B2C3D4E5",
       "reference": "DAMS-1795000000000-ABCDEF123456",
-      "authorizationUrl": "https://checkout.paystack.com/...",
+      "authorizationUrl": "https://checkout.flutterwave.com/v3/hosted/pay/...",
       "subtotal": 48000,
       "shippingFee": 4000,
       "totalAmount": 52000,
@@ -184,10 +184,10 @@ Validates stock, computes prices & shipping server-side, creates a `PENDING` ord
     }
   }
   ```
-- **Errors:** `400` (bad product/colour/size), `409` (insufficient stock), `502` (Paystack error).
+- **Errors:** `400` (bad product/colour/size), `409` (insufficient stock), `502` (Flutterwave error).
 
 ### `GET /api/v1/checkout/verify/:reference`
-Verifies Paystack payment by `paymentReference`, atomically transitions `PENDING -> PAID`, and deducts stock.
+Verifies the Flutterwave payment by `paymentReference` (pass the redirect's `transaction_id` as an optional `?transaction_id=` query to pin the exact attempt), atomically transitions `PENDING -> PAID`, and deducts stock.
 - **Response (`200 OK`):**
   ```json
   {
@@ -205,10 +205,10 @@ Verifies Paystack payment by `paymentReference`, atomically transitions `PENDING
     }
   }
   ```
-- **Errors:** `404` (unknown reference), `402` (payment not `success`), `400` (amount/currency mismatch), `502` (Paystack unavailable).
+- **Errors:** `404` (unknown reference), `402` (payment not `successful`), `400` (amount/currency mismatch), `502` (Flutterwave unavailable).
 
-### `POST /api/v1/webhooks/paystack`
-Server-to-server Paystack webhook (`x-paystack-signature` HMAC SHA-512 verified). Settles `charge.success` idempotently.
+### `POST /api/v1/webhooks/flutterwave`
+Server-to-server Flutterwave webhook (`verif-hash` header must equal `FLUTTERWAVE_WEBHOOK_HASH`). On `charge.completed`, re-verifies the transaction with Flutterwave and settles it idempotently.
 
 ### `GET /api/v1/orders` *(Patron Auth Required)*
 Returns paginated order history for the logged-in patron (`?page=1&limit=10`).

@@ -12,7 +12,8 @@ export const ORDER_STATUSES = [
 
 export type OrderStatus = (typeof ORDER_STATUSES)[number]
 
-export const PAYMENT_METHODS = ['paystack', 'whatsapp', 'walk-in'] as const
+// 'paystack' is kept only so historical orders still validate; new online orders use 'flutterwave'.
+export const PAYMENT_METHODS = ['flutterwave', 'paystack', 'whatsapp', 'walk-in'] as const
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number]
 
 export const PAID_ORDER_STATUSES: readonly OrderStatus[] = [
@@ -80,7 +81,7 @@ const orderSchema = new Schema(
     subtotal: { type: Number, required: true, min: 0 },
     shippingFee: { type: Number, required: true, min: 0 },
     totalAmount: { type: Number, required: true, min: 0 },
-    paymentMethod: { type: String, enum: PAYMENT_METHODS, default: 'paystack', index: true },
+    paymentMethod: { type: String, enum: PAYMENT_METHODS, default: 'flutterwave', index: true },
     status: { type: String, enum: ORDER_STATUSES, default: 'PENDING', index: true },
     stockDeducted: { type: Boolean, default: false },
     fulfilmentIssue: { type: String, enum: FULFILMENT_ISSUES, default: null, index: true },

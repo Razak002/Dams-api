@@ -126,7 +126,8 @@ export const updateOrderStatus = async (
     return { state: 'updated', order }
   })
 
-  if (result.state === 'updated') void notifyOrderStatusChanged(result.order)
+  // Awaited so Workers don't cancel the send after the response; it never throws.
+  if (result.state === 'updated') await notifyOrderStatusChanged(result.order)
   return result
 }
 

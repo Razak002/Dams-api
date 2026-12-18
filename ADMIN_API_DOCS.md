@@ -116,7 +116,7 @@ Archives product (`status: "archived"`, `isActive: false`) by default; pass `?ha
 *Access: `SUPER_ADMIN`, `WORKSHOP_MANAGER`, `CONCIERGE`*
 Query:
 - `status`: `PENDING` | `PAID` | `IN_WORKSHOP` | `DISPATCHED` | `DELIVERED` | `FAILED` | `CANCELLED`
-- `paymentMethod`: `paystack` | `whatsapp` | `walk-in`
+- `paymentMethod`: `flutterwave` | `paystack` (legacy) | `whatsapp` | `walk-in`
 - `fulfilmentIssue`: `STOCK_CONFLICT` | `AMOUNT_MISMATCH` | `PAID_AFTER_CANCEL` | `REFUND_REQUIRED`
 - `state`, `from` (ISO date), `to` (ISO date), `search` (`orderId`, `paymentReference`, `customerEmail`, `customerName`), `page`, `limit`.
 
@@ -168,7 +168,7 @@ Logs a `whatsapp` or `walk-in` sale and atomically deducts stock in a transactio
 - `GET /api/v1/admin/custom-orders` — Query: `?status=NEW|REVIEWING|QUOTED|IN_PRODUCTION|READY_FOR_DISPATCH|DELIVERED|DECLINED&search=&page=1&limit=20`
 - `GET /api/v1/admin/custom-orders/:id` — Lookup by `referenceId` (`BESPOKE-...`)
 - `PATCH /api/v1/admin/custom-orders/:id` — Body: `{ commissionStatus?, workshopNotes?, quotedPriceNGN?, depositAmountNGN?, generateDepositLink? }`
-  - When `generateDepositLink: true`, requires `quotedPriceNGN > 0`, initializes a Paystack transaction for `depositAmountNGN` (defaults to 50% of `quotedPriceNGN`), and stores `depositPaymentUrl` + `depositReference`. Paystack `charge.success` webhook marks `depositPaid: true` and advances `QUOTED → IN_PRODUCTION`.
+  - When `generateDepositLink: true`, requires `quotedPriceNGN > 0`, initializes a Flutterwave payment for `depositAmountNGN` (defaults to 50% of `quotedPriceNGN`), and stores `depositPaymentUrl` + `depositReference`. Flutterwave `charge.completed` webhook marks `depositPaid: true` and advances `QUOTED → IN_PRODUCTION`.
 
 ---
 

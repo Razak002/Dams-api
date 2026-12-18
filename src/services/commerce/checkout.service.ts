@@ -2,9 +2,10 @@ import mongoose from 'mongoose'
 import { Order, PAID_ORDER_STATUSES } from '../../models/order.model.js'
 import { generateOrderId, generatePaymentReference, isDuplicateKeyError } from '../../utils/ids.js'
 import {
-  initializePaystackTransaction,
-  verifyPaystackTransaction,
-} from '../../utils/paystack.js'
+  initializeFlutterwavePayment,
+  nairaToKobo,
+  verifyFlutterwaveTransaction,
+} from '../../utils/flutterwave.js'
 import { normalizePhone } from '../../utils/phone.js'
 import type { InitializeCheckoutInput } from '../../validators/checkout.validators.js'
 import { verifyBespokeDeposit } from '../admin/admin-custom-order.service.js'
@@ -14,7 +15,6 @@ import { calculateShippingRate } from './shipping.service.js'
 import { deductStock, StockConflictError } from './stock.service.js'
 
 const PENDING_ORDER_TTL_MS = 2 * 60 * 60 * 1000
-const toKobo = (naira: number) => Math.round(naira * 100)
 
 type OrderDoc = NonNullable<Awaited<ReturnType<typeof Order.findOne>>>
 
@@ -87,17 +87,19 @@ export const initializeCheckout = async (
   }
 
   try {
-    const paystack = await initializePaystackTransaction({
+    const payment = await initializeFlutterwavePayment({
       email: order.customerEmail,
-      amountKobo: toKobo(order.totalAmount),
+      name: order.customerName || undefined,
+      phone: order.customerPhone || undefined,
+      amountNGN: order.totalAmount,
       reference: order.paymentReference,
-      metadata: { orderId: order.orderId },
+      meta: { orderId: order.orderId },
     })
-    order.authorizationUrl = paystack.authorization_url
+    order.authorizationUrl = payment.paymentUrl
     await order.save()
     return { ok: true as const, data: toCheckoutSummary(order) }
   } catch (err) {
-    console.error(`[Checkout] Paystack initialization failed for ${order.orderId}:`, err)
+    console.error(`[Checkout] Flutterwave initialization failed for ${order.orderId}:`, err)
     order.status = 'FAILED'
     order.timeline.push({ stage: 'FAILED', label: 'Payment initialization failed', completedAt: new Date() })
     await order.save()
@@ -113,7 +115,7 @@ export const settlePaidOrder = async (params: {
   reference: string
   amountKobo: number
   currency: string
-  source: 'PAYSTACK_VERIFY' | 'PAYSTACK_WEBHOOK'
+  source: 'FLUTTERWAVE_VERIFY' | 'FLUTTERWAVE_WEBHOOK'
 }) => {
   const order = await Order.findOne({ paymentReference: params.reference })
   if (!order) {
@@ -128,7 +130,7 @@ export const settlePaidOrder = async (params: {
     recordedAt: new Date(),
   }
 
-  if (params.currency !== 'NGN' || params.amountKobo !== toKobo(order.totalAmount)) {
+  if (params.currency !== 'NGN' || params.amountKobo !== nairaToKobo(order.totalAmount)) {
     await Order.updateOne(
       { _id: order._id },
       {
@@ -173,7 +175,8 @@ export const settlePaidOrder = async (params: {
       return { state: 'settled' as const, order: current ?? order }
     }
 
-    void notifyOrderPaid(claimed)
+    // Awaited so Workers don't cancel the send after the response; it never throws.
+    await notifyOrderPaid(claimed)
     return { state: 'settled' as const, order: claimed as OrderDoc }
   } catch (err) {
     if (!(err instanceof StockConflictError)) throw err
@@ -191,30 +194,30 @@ export const settlePaidOrder = async (params: {
   }
 }
 
-export const verifyOrderPayment = async (reference: string) => {
+export const verifyOrderPayment = async (reference: string, transactionId?: string) => {
   if (reference.startsWith('BESPOKE-DEP-')) {
-    return verifyBespokeDeposit(reference)
+    return verifyBespokeDeposit(reference, transactionId)
   }
 
   const order = await Order.findOne({ paymentReference: reference })
   if (!order) return { state: 'not_found' as const }
   if (!isClaimable(order)) return { state: 'settled' as const, data: toReceipt(order) }
 
-  let tx: Awaited<ReturnType<typeof verifyPaystackTransaction>>
+  let tx: Awaited<ReturnType<typeof verifyFlutterwaveTransaction>>
   try {
-    tx = await verifyPaystackTransaction(reference)
+    tx = await verifyFlutterwaveTransaction(reference, transactionId)
   } catch (err) {
-    console.error(`[Payments] Paystack verify failed for ${order.orderId}:`, err)
+    console.error(`[Payments] Flutterwave verify failed for ${order.orderId}:`, err)
     return { state: 'gateway_error' as const }
   }
 
-  if (tx.status !== 'success') return { state: 'unpaid' as const, paymentStatus: tx.status }
+  if (tx.status !== 'successful') return { state: 'unpaid' as const, paymentStatus: tx.status }
 
   const result = await settlePaidOrder({
     reference,
-    amountKobo: tx.amount,
+    amountKobo: tx.amountKobo,
     currency: tx.currency,
-    source: 'PAYSTACK_VERIFY',
+    source: 'FLUTTERWAVE_VERIFY',
   })
 
   if (result.state === 'settled' || result.state === 'not_payable') {

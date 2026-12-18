@@ -2,6 +2,7 @@ import 'dotenv/config'
 import { serve, type ServerType } from '@hono/node-server'
 import { createApp } from './app.js'
 import { connectDB, disconnectDB, env, hydrateEnv } from './config/db.js'
+import { purgeExpiredRateLimits } from './middleware/rate-limit.middleware.js'
 import { expireStalePendingOrders } from './services/commerce/checkout.service.js'
 
 hydrateEnv(process.env)
@@ -63,6 +64,9 @@ const startServer = async (): Promise<void> => {
     expiryInterval = setInterval(() => {
       void expireStalePendingOrders().catch((err) => {
         console.error('[Checkout] Stale order expiry error:', err)
+      })
+      void purgeExpiredRateLimits().catch((err) => {
+        console.error('[RateLimit] Purge error:', err)
       })
     }, 15 * 60 * 1000)
     expiryInterval.unref()

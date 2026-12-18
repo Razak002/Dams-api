@@ -6,6 +6,8 @@ import {
   signAuthToken,
   verifyPassword,
 } from '../../utils/auth.js'
+import { env } from '../../config/db.js'
+import { escapeHtml, sendEmail } from '../../utils/email.js'
 import { verifyGoogleIdToken } from '../../utils/google-auth.js'
 import { normalizePhone } from '../../utils/phone.js'
 import type {
@@ -119,7 +121,26 @@ export const requestPasswordReset = async (email: string) => {
   user.resetPasswordExpiresAt = new Date(Date.now() + RESET_TTL_MS)
   await user.save()
 
-  // TODO: Send password reset link/OTP containing rawToken to user.email via email provider.
+  if (!env.PASSWORD_RESET_URL) {
+    console.warn('[Auth] PASSWORD_RESET_URL is not configured; reset email not sent')
+    return
+  }
+
+  const resetUrl = new URL(env.PASSWORD_RESET_URL)
+  resetUrl.searchParams.set('token', rawToken)
+  const link = resetUrl.toString()
+  const minutes = RESET_TTL_MS / 60000
+
+  await sendEmail({
+    to: user.email,
+    subject: 'Reset your password',
+    text: `We received a request to reset your password.\n\nReset it here (the link expires in ${minutes} minutes):\n${link}\n\nIf you didn't ask for this, you can ignore this email.`,
+    html: `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#222;max-width:560px">
+<p>We received a request to reset your password.</p>
+<p><a href="${escapeHtml(link)}" style="display:inline-block;padding:10px 18px;background:#222;color:#fff;text-decoration:none;border-radius:4px">Reset password</a></p>
+<p>This link expires in ${minutes} minutes. If you didn't ask for this, you can ignore this email.</p>
+</div>`,
+  })
 }
 
 export const resetPassword = async ({ token, newPassword }: ResetPasswordInput) => {

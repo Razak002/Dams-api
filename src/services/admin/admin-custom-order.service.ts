@@ -1,7 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import type { QueryFilter } from 'mongoose'
 import { CustomOrder, type ICustomOrder } from '../../models/custom-order.model.js'
-import { initializePaystackTransaction, verifyPaystackTransaction } from '../../utils/paystack.js'
+import {
+  initializeFlutterwavePayment,
+  nairaToKobo,
+  verifyFlutterwaveTransaction,
+} from '../../utils/flutterwave.js'
 import type {
   AdminListCustomOrdersQuery,
   AdminUpdateCustomOrderInput,
@@ -84,23 +88,24 @@ export const updateAdminCustomOrder = async (
     const depositReference = `BESPOKE-DEP-${shortId}-${randomBytes(3).toString('hex').toUpperCase()}`
 
     try {
-      const paystack = await initializePaystackTransaction({
+      const payment = await initializeFlutterwavePayment({
         email: order.email,
-        amountKobo: Math.round(depositAmountNGN * 100),
+        amountNGN: depositAmountNGN,
         reference: depositReference,
-        metadata: { type: 'bespoke_deposit', referenceId: order.referenceId },
+        meta: { type: 'bespoke_deposit', referenceId: order.referenceId },
       })
 
       order.depositAmountNGN = depositAmountNGN
       order.depositReference = depositReference
-      order.depositPaymentUrl = paystack.authorization_url
+      order.depositPaymentUrl = payment.paymentUrl
       order.depositPaid = false
+      order.depositAttempts.push({ reference: depositReference, amountNGN: depositAmountNGN, createdAt: new Date() })
     } catch (err) {
-      console.error(`[Bespoke] Paystack deposit init failed for ${order.referenceId}:`, err)
+      console.error(`[Bespoke] Flutterwave deposit init failed for ${order.referenceId}:`, err)
       return {
         state: 'bad_request' as const,
         status: 502 as const,
-        message: 'Unable to initialize Paystack deposit link',
+        message: 'Unable to initialize Flutterwave deposit link',
       }
     }
   }
@@ -109,19 +114,33 @@ export const updateAdminCustomOrder = async (
   return { state: 'updated' as const, data: order }
 }
 
+type CustomOrderDoc = NonNullable<Awaited<ReturnType<typeof CustomOrder.findOne>>>
+
+const findByDepositReference = (reference: string) =>
+  CustomOrder.findOne({
+    $or: [{ depositReference: reference }, { 'depositAttempts.reference': reference }],
+  })
+
+/** Amount the link `reference` was issued for (falls back to the current link for pre-history orders). */
+const expectedDepositNGN = (order: CustomOrderDoc, reference: string): number | null =>
+  order.depositAttempts.find((a) => a.reference === reference)?.amountNGN ??
+  (order.depositReference === reference ? (order.depositAmountNGN ?? null) : null)
+
 export const settleBespokeDeposit = async (params: {
   reference: string
   amountKobo: number
   currency: string
 }) => {
-  const order = await CustomOrder.findOne({ depositReference: params.reference })
-  if (!order || order.depositAmountNGN == null) return { state: 'not_found' as const }
+  const order = await findByDepositReference(params.reference)
+  const expectedNGN = order ? expectedDepositNGN(order, params.reference) : null
+  if (!order || expectedNGN == null) {
+    console.error(`[Bespoke] Deposit payment for unknown reference ${params.reference}`)
+    return { state: 'not_found' as const }
+  }
 
-  if (
-    params.currency !== 'NGN' ||
-    params.amountKobo !== Math.round(order.depositAmountNGN * 100)
-  ) {
-    console.error(`[Bespoke] Deposit amount/currency mismatch on ${order.referenceId}`)
+  if (params.currency !== 'NGN' || params.amountKobo !== nairaToKobo(expectedNGN)) {
+    await CustomOrder.updateOne({ _id: order._id }, { $set: { depositIssue: 'AMOUNT_MISMATCH' } })
+    console.error(`[Bespoke] Deposit amount/currency mismatch on ${order.referenceId} (${params.reference})`)
     return { state: 'amount_mismatch' as const }
   }
 
@@ -131,18 +150,39 @@ export const settleBespokeDeposit = async (params: {
       $set: {
         depositPaid: true,
         depositPaidAt: new Date(),
-        ...(order.commissionStatus === 'QUOTED' ? { commissionStatus: 'IN_PRODUCTION' } : {}),
+        depositPaidReference: params.reference,
+        // An older link may be the one paid; record what was actually paid.
+        depositReference: params.reference,
+        depositAmountNGN: expectedNGN,
       },
     },
     { new: true }
   )
+  if (updated) {
+    // Conditional on the live status (not the earlier read), so a concurrent admin change is never overwritten.
+    const advanced = await CustomOrder.findOneAndUpdate(
+      { _id: order._id, commissionStatus: 'QUOTED' },
+      { $set: { commissionStatus: 'IN_PRODUCTION' } },
+      { new: true }
+    )
+    return { state: 'settled' as const, order: advanced ?? updated }
+  }
 
-  return { state: 'settled' as const, order: updated ?? order }
+  // Already paid: a payment on a different link is a second charge the customer must be refunded.
+  const current = (await CustomOrder.findById(order._id)) ?? order
+  const paidReference = current.depositPaidReference ?? current.depositReference
+  if (paidReference !== params.reference) {
+    await CustomOrder.updateOne({ _id: order._id }, { $set: { depositIssue: 'DUPLICATE_PAYMENT' } })
+    console.error(
+      `[Bespoke] Duplicate deposit on ${order.referenceId}: ${params.reference} paid after ${paidReference}; refund required`
+    )
+  }
+  return { state: 'settled' as const, order: current }
 }
 
-export const verifyBespokeDeposit = async (reference: string) => {
-  const existing = await CustomOrder.findOne({ depositReference: reference })
-  if (!existing || existing.depositAmountNGN == null) return { state: 'not_found' as const }
+export const verifyBespokeDeposit = async (reference: string, transactionId?: string) => {
+  const existing = await findByDepositReference(reference)
+  if (!existing || expectedDepositNGN(existing, reference) == null) return { state: 'not_found' as const }
 
   const toReceipt = (order: typeof existing) => ({
     orderId: order.referenceId,
@@ -174,23 +214,24 @@ export const verifyBespokeDeposit = async (reference: string) => {
     ],
   })
 
-  if (existing.depositPaid) {
+  const paidReference = existing.depositPaidReference ?? existing.depositReference
+  if (existing.depositPaid && paidReference === reference) {
     return { state: 'settled' as const, data: toReceipt(existing) }
   }
 
-  let tx: Awaited<ReturnType<typeof verifyPaystackTransaction>>
+  let tx: Awaited<ReturnType<typeof verifyFlutterwaveTransaction>>
   try {
-    tx = await verifyPaystackTransaction(reference)
+    tx = await verifyFlutterwaveTransaction(reference, transactionId)
   } catch (err) {
-    console.error(`[Bespoke] Paystack verify failed for ${existing.referenceId}:`, err)
+    console.error(`[Bespoke] Flutterwave verify failed for ${existing.referenceId}:`, err)
     return { state: 'gateway_error' as const }
   }
 
-  if (tx.status !== 'success') return { state: 'unpaid' as const, paymentStatus: tx.status }
+  if (tx.status !== 'successful') return { state: 'unpaid' as const, paymentStatus: tx.status }
 
   const settled = await settleBespokeDeposit({
     reference,
-    amountKobo: tx.amount,
+    amountKobo: tx.amountKobo,
     currency: tx.currency,
   })
   if (settled.state !== 'settled') return settled

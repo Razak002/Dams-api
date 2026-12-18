@@ -12,6 +12,9 @@ export const COMMISSION_STATUSES = [
 
 export type CommissionStatus = (typeof COMMISSION_STATUSES)[number]
 
+/** AMOUNT_MISMATCH: paid amount differs from the link's amount. DUPLICATE_PAYMENT: a second link was also paid (refund one). */
+export const DEPOSIT_ISSUES = ['AMOUNT_MISMATCH', 'DUPLICATE_PAYMENT'] as const
+
 const customOrderSchema = new Schema(
   {
     referenceId: { type: String, required: true, unique: true, immutable: true },
@@ -39,6 +42,27 @@ const customOrderSchema = new Schema(
     depositPaymentUrl: { type: String, default: null },
     depositPaid: { type: Boolean, default: false },
     depositPaidAt: { type: Date, default: null },
+    depositPaidReference: { type: String, default: null },
+    // Every link ever issued stays payable at Flutterwave, so each is kept to match late payments.
+    depositAttempts: {
+      type: [
+        new Schema(
+          {
+            reference: { type: String, required: true },
+            amountNGN: { type: Number, required: true, min: 0 },
+            createdAt: { type: Date, required: true, default: Date.now },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
+    depositIssue: {
+      type: String,
+      enum: DEPOSIT_ISSUES,
+      default: null,
+      index: true,
+    },
   },
   {
     timestamps: true,
@@ -51,6 +75,10 @@ const customOrderSchema = new Schema(
     },
   }
 )
+
+// Settlement looks payments up by any link ever issued, not only the current one.
+// Not unique: references are random, and a unique multikey index would collide on orders with no attempts.
+customOrderSchema.index({ 'depositAttempts.reference': 1 })
 
 export type ICustomOrder = InferSchemaType<typeof customOrderSchema>
 export const CustomOrder = model<ICustomOrder>('CustomOrder', customOrderSchema)

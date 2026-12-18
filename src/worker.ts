@@ -2,6 +2,7 @@ import type { MiddlewareHandler } from 'hono'
 import mongoose from 'mongoose'
 import { createApp } from './app.js'
 import { env, hydrateEnv } from './config/db.js'
+import { purgeExpiredRateLimits } from './middleware/rate-limit.middleware.js'
 import { expireStalePendingOrders } from './services/commerce/checkout.service.js'
 
 // Serialized per-request DB queue prevents Cloudflare Workers cross-request socket errors.
@@ -56,6 +57,7 @@ export default {
         try {
           await connectPerRequest(workerEnv)
           await expireStalePendingOrders()
+          await purgeExpiredRateLimits()
         } finally {
           if (mongoose.connection.readyState !== 0) {
             await mongoose.disconnect().catch(() => {})
